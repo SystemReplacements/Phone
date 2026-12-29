@@ -1,0 +1,19 @@
+# Phone
+
+Calls, contacts and messages in one app: dialer, call screen, contacts and SMS. Part of [System Replacements](https://github.com/SystemReplacements/SystemReplacements).
+
+## Build
+
+```bash
+./gradlew assembleGithubRelease    # JDK 17, Android SDK 35 (the build System Replacements installs)
+./gradlew assembleFdroidRelease    # F-Droid build, unsigned
+```
+
+The APK is in `app/build/outputs/apk/`. `common/` is the settings screen, theme and
+texts shared by all System Replacements apps.
+
+Builds are published on the `updates` branch; the [System Replacements](https://github.com/SystemReplacements/SystemReplacements) app installs and updates them.
+
+## License
+
+GPL-3.0, see LICENSE. Privacy policy: [PRIVACY.md](PRIVACY.md). Terms of use: [TERMS.md](TERMS.md).

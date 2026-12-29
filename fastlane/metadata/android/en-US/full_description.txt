@@ -1,0 +1,10 @@
+<p>Your phone app, contacts and text messages together, in one light app.</p>
+<ul>
+<li>Dialer that finds contacts as you type numbers or letters (T9)</li>
+<li>Call screen with mute, speaker, Bluetooth, keypad and hold; choose a SIM when you have two</li>
+<li>Call history, with blocking of unwanted numbers</li>
+<li>Contacts: favourites, search, add and edit</li>
+<li>Text messages with reply from the notification; received picture messages</li>
+</ul>
+<p>Part of <a href="https://github.com/systemreplacements/SystemReplacements">System Replacements</a>: simple, open source replacements for the system apps on Xiaomi phones (made on a Redmi Note 13 4G), useful on any Android 8+ phone. Inspired by Cinnamon by sosauce.</p>
+<p>No ads, no tracking, no internet access.</p>

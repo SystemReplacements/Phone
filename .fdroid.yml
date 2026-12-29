@@ -1,0 +1,27 @@
+# Draft build recipe for F-Droid (copy to fdroiddata as metadata/org.sysreplace.phone.yml when submitting).
+Categories:
+  - Phone & SMS
+License: GPL-3.0-only
+AuthorName: systemreplacements
+WebSite: https://github.com/systemreplacements/Phone
+SourceCode: https://github.com/systemreplacements/Phone
+IssueTracker: https://github.com/systemreplacements/Phone/issues
+Changelog: https://github.com/systemreplacements/Phone/tree/main/fastlane/metadata/android/en-US/changelogs
+
+AutoName: Phone
+
+RepoType: git
+Repo: https://github.com/systemreplacements/Phone.git
+
+Builds:
+  - versionName: 1.0.0
+    versionCode: 1
+    commit: v1.0.0
+    subdir: app
+    gradle:
+      - fdroid
+
+AutoUpdateMode: Version
+UpdateCheckMode: Tags
+CurrentVersion: 1.0.0
+CurrentVersionCode: 1

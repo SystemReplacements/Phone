@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- White symbol for the adaptive icon; the background is the app color (values/sr_color.xml). Phone: a speech bubble with a handset. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <group android:scaleX="0.72" android:scaleY="0.72" android:pivotX="54" android:pivotY="54">
+        <path android:fillColor="#FFFFFF" android:pathData="M 74.00,29.00 H 34.00 c -2.75,0.00 -5.00,2.25 -5.00,5.00 v 45.00 l 10.00,-10.00 h 35.00 c 2.75,0.00 5.00,-2.25 5.00,-5.00 V 34.00 c 0.00,-2.75 -2.25,-5.00 -5.00,-5.00 z" />
+        <path android:fillColor="@color/sr_seed" android:pathData="M 46.77,47.30 c 1.91,3.75 4.98,6.81 8.73,8.73 l 2.92,-2.92 c 0.36,-0.36 0.89,-0.48 1.35,-0.32 1.48,0.49 3.09,0.76 4.73,0.76 0.73,0.00 1.33,0.60 1.33,1.33 V 59.50 c 0.00,0.73 -0.60,1.33 -1.33,1.33 -12.44,0.00 -22.53,-10.08 -22.53,-22.53 0.00,-0.73 0.60,-1.33 1.33,-1.33 h 4.64 c 0.73,0.00 1.33,0.60 1.33,1.33 0.00,1.66 0.27,3.25 0.76,4.73 0.15,0.46 0.04,0.98 -0.33,1.35 l -2.92,2.92 z" />
+    </group>
+</vector>
