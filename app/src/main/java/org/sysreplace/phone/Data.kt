@@ -62,14 +62,17 @@ fun sameNumber(a: String, b: String) = PhoneNumberUtils.compare(a, b)
 // ---------------------------------------------------------------------------------------------- contacts
 
 object Contacts {
-    fun all(ctx: Context): List<Contact> = runCatching {
+    /** Every contact, or only the one with id [only]. */
+    fun all(ctx: Context, only: Long? = null): List<Contact> = runCatching {
         val cr = ctx.contentResolver
-        val numbers = cr.query(Phone.CONTENT_URI, arrayOf(Phone.CONTACT_ID, Phone.NUMBER, Phone.TYPE, Phone.LABEL), null, null, null)
+        val args = only?.let { arrayOf("$it") }
+        val numbers = cr.query(Phone.CONTENT_URI, arrayOf(Phone.CONTACT_ID, Phone.NUMBER, Phone.TYPE, Phone.LABEL),
+            only?.let { "${Phone.CONTACT_ID}=?" }, args, null)
             .rows { it.long(Phone.CONTACT_ID) to Number(it.str(Phone.NUMBER) ?: "", it.int(Phone.TYPE), it.str(Phone.LABEL)) }
             .groupBy({ it.first }, { it.second })
         cr.query(ContactsContract.Contacts.CONTENT_URI, arrayOf(ContactsContract.Contacts._ID, ContactsContract.Contacts.LOOKUP_KEY,
             ContactsContract.Contacts.DISPLAY_NAME_PRIMARY, ContactsContract.Contacts.STARRED, ContactsContract.Contacts.PHOTO_THUMBNAIL_URI),
-            null, null, ContactsContract.Contacts.DISPLAY_NAME_PRIMARY + " COLLATE LOCALIZED ASC").rows {
+            only?.let { "${ContactsContract.Contacts._ID}=?" }, args, ContactsContract.Contacts.DISPLAY_NAME_PRIMARY + " COLLATE LOCALIZED ASC").rows {
             val id = it.long(ContactsContract.Contacts._ID)
             Contact(id, it.str(ContactsContract.Contacts.LOOKUP_KEY) ?: "", it.str(ContactsContract.Contacts.DISPLAY_NAME_PRIMARY) ?: "",
                 it.int(ContactsContract.Contacts.STARRED) == 1, it.str(ContactsContract.Contacts.PHOTO_THUMBNAIL_URI),
@@ -78,7 +81,7 @@ object Contacts {
     }.getOrDefault(emptyList())
 
     fun detail(ctx: Context, id: Long): ContactDetail? = runCatching {
-        val c = all(ctx).find { it.id == id } ?: return null
+        val c = all(ctx, only = id).firstOrNull() ?: return null // just this one, not every contact
         val cr = ctx.contentResolver
         val emails = cr.query(Email.CONTENT_URI, arrayOf(Email.ADDRESS), "${Email.CONTACT_ID}=?", arrayOf("$id"), null).rows { it.str(Email.ADDRESS) ?: "" }
         val raw = cr.query(ContactsContract.RawContacts.CONTENT_URI, arrayOf(ContactsContract.RawContacts._ID),

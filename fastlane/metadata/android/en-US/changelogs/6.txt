@@ -1,0 +1,7 @@
+1.0.3 · 31 Dec 2026
+• A second call during a call can be answered: it shows with Answer and Decline, and your current call goes on hold
+• Texts that arrive while Phone is in the background now notify you, even if a chat was left open
+• If a picture message can't be downloaded, you get a notification with Try again instead of it disappearing
+• Smoother: sending texts, opening a contact to edit, counting and deleting recordings, and saving a call recording no longer pause the screen
+• The call screen uses less battery while it isn't showing
+• Changing the app language no longer leaves a blank settings page

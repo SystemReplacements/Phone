@@ -68,6 +68,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,6 +77,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.sysreplace.common.ActionSetting
 import org.sysreplace.common.PrefChoice
@@ -317,6 +319,7 @@ private fun Settings() {
     val launcher = rememberRoleLauncher { tick++ }
     var confirmClear by remember { mutableStateOf(false) }
     var confirmRecordings by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     SettingsScreen("Phone", CHANGELOG, onBack = { Nav.back() }, dataSummary = "Resets Phone's settings. Your contacts, calls and texts are kept") {
         SettingsSection("Default apps", "Calls, texts, caller ID & spam") {
             val dialer = remember(tick) { isDefaultDialer(ctx) }
@@ -351,8 +354,10 @@ private fun Settings() {
             PrefSwitch(Recordings.ON, false, "Record calls", "Every call is recorded while it lasts. Tap Save recording on the call screen to keep it; " +
                 "otherwise it's deleted right away. The other person may only be heard clearly on speaker")
             if (Recordings.enabled()) {
-                val count = remember(tick) { Recordings.count(ctx) }
-                ActionSetting("Delete all recordings", if (count == 0) "No recordings" else "$count saved", enabled = count > 0) { confirmRecordings = true }
+                // Listing reads shared storage (and moves old files): off the main thread.
+                val count by produceState<Int?>(null, tick) { value = withContext(Dispatchers.IO) { Recordings.count(ctx) } }
+                val n = count
+                ActionSetting("Delete all recordings", when (n) { null -> "…"; 0 -> "No recordings"; else -> "$n saved" }, enabled = (n ?: 0) > 0) { confirmRecordings = true }
             }
         }
     }
@@ -362,7 +367,10 @@ private fun Settings() {
     LaunchedEffect(on) { if (on && !Recordings.canRecord(ctx)) askMic.launch(Manifest.permission.RECORD_AUDIO) }
     if (confirmRecordings) AlertDialog(onDismissRequest = { confirmRecordings = false }, title = { Text("Delete all recordings?") },
         text = { Text("Every recorded call is deleted. This can't be undone.") },
-        confirmButton = { TextButton(onClick = { Recordings.deleteAll(ctx); confirmRecordings = false; tick++ }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
+        confirmButton = { TextButton(onClick = {
+            confirmRecordings = false
+            scope.launch { withContext(Dispatchers.IO) { Recordings.deleteAll(ctx) }; tick++ }
+        }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
         dismissButton = { TextButton(onClick = { confirmRecordings = false }) { Text("Cancel") } })
     if (confirmClear) AlertDialog(onDismissRequest = { confirmClear = false }, title = { Text("Clear call history?") },
         text = { Text("Every call is removed from the history. This can't be undone.") },

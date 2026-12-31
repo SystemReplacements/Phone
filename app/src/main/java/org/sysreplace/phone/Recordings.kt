@@ -26,6 +26,9 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.telecom.Call
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -168,7 +171,7 @@ object Recordings {
 
     /** Temporary files neither recording nor waiting for Save: not saved, so deleted (also after a crash). */
     fun cleanUp(ctx: Context) {
-        val busy = setOf(CallRecorder.file, CallRecorder.pending?.file)
+        val busy = setOf(CallRecorder.file, CallRecorder.pending?.file) + synchronized(CallRecorder.saving) { CallRecorder.saving.toSet() }
         dir(ctx).listFiles().orEmpty().filter { it.name.startsWith("tmp_") && it !in busy }.forEach { it.delete() }
     }
 
@@ -232,8 +235,23 @@ object CallRecorder {
         val p = pending
         if (p != null) {
             pending = null
-            toast(ctx, if (Recordings.save(ctx, p)) "Recording saved" else "Couldn't save the recording")
+            keepInBackground(ctx, p)
         } else if (active) keep = !keep
+    }
+
+    /** Files being copied into shared storage right now: not temporary leftovers. */
+    val saving: MutableSet<File> = java.util.Collections.synchronizedSet(HashSet())
+    private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** Copies the recording into shared storage off the main thread, then says how it went. */
+    private fun keepInBackground(ctx: Context, p: Pending) {
+        val app = ctx.applicationContext
+        saving += p.file
+        io.launch {
+            val ok = runCatching { Recordings.save(app, p) }.getOrDefault(false)
+            saving -= p.file
+            withContext(Dispatchers.Main) { toast(app, if (ok) "Recording saved" else "Couldn't save the recording") }
+        }
     }
 
     /** Not saved: the recording is deleted right away. */
@@ -256,7 +274,7 @@ object CallRecorder {
         if (abandoned) { abandoned = false; p.file.delete(); return }
         if (keep) {
             keep = false
-            toast(ctx, if (Recordings.save(ctx, p)) "Recording saved" else "Couldn't save the recording")
+            keepInBackground(ctx, p)
         } else {
             discard() // one waiting at a time: an older one not saved by now goes
             pending = p

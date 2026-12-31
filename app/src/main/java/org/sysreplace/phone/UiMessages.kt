@@ -51,6 +51,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -64,7 +65,10 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
@@ -115,13 +119,25 @@ private fun ConversationRow(c: Conversation, onClick: () -> Unit, onLong: () -> 
 fun ConversationScreen(threadId: Long, addresses: List<String>, version: Int, draft: String, onBack: () -> Unit, onContact: (Long) -> Unit) {
     val ctx = LocalContext.current
     val name = remember(addresses) { displayName(ctx, addresses) }
-    DisposableEffect(threadId) {
-        MainActivity.openThread = threadId; Notify.cancelMessage(ctx, threadId)
-        onDispose { MainActivity.openThread = null }
+    // The chat counts as open only while the app is on screen: texts arriving in the background still notify.
+    val owner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    var started by remember { mutableStateOf(false) }
+    DisposableEffect(threadId, owner) {
+        val obs = LifecycleEventObserver { _, e ->
+            when (e) {
+                Lifecycle.Event.ON_START -> { started = true; MainActivity.openThread = threadId; Notify.cancelMessage(ctx, threadId) }
+                Lifecycle.Event.ON_STOP -> { started = false; MainActivity.openThread = null }
+                else -> {}
+            }
+        }
+        owner.lifecycle.addObserver(obs) // replays ON_START when already started
+        onDispose { owner.lifecycle.removeObserver(obs); started = false; MainActivity.openThread = null }
     }
-    val messages by produceState<List<Message>>(emptyList(), threadId, version) {
-        value = withContext(Dispatchers.IO) { Messages.markRead(ctx, threadId); Messages.thread(ctx, threadId) }
+    val messages by produceState<List<Message>>(emptyList(), threadId, version, started) {
+        // Marked read only when seen.
+        value = withContext(Dispatchers.IO) { if (started) Messages.markRead(ctx, threadId); Messages.thread(ctx, threadId) }
     }
+    val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     LaunchedEffect(messages.size) { if (messages.isNotEmpty()) listState.scrollToItem(messages.lastIndex) }
     var text by rememberSaveable(threadId) { mutableStateOf(draft) }
@@ -148,7 +164,11 @@ fun ConversationScreen(threadId: Long, addresses: List<String>, version: Int, dr
                 OutlinedTextField(text, { text = it }, Modifier.weight(1f).heightIn(max = 160.dp), enabled = canSend,
                     placeholder = { Text(if (canSend) "Message" else "Set Phone as the default SMS app to send") }, shape = RoundedCornerShape(24.dp),
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, keyboardType = KeyboardType.Text))
-                FilledIconButton(onClick = { Sms.send(ctx, addresses, text.trim()); text = "" }, enabled = canSend && text.isNotBlank(),
+                FilledIconButton(onClick = {
+                    // Saving and sending touch the message database: off the main thread.
+                    val body = text.trim(); text = ""
+                    scope.launch(Dispatchers.IO) { Sms.send(ctx.applicationContext, addresses, body) }
+                }, enabled = canSend && text.isNotBlank(),
                     modifier = Modifier.padding(start = 8.dp).size(52.dp)) { Icon(Icons.AutoMirrored.Filled.Send, "Send") }
             }
             if (text.length > 60) {

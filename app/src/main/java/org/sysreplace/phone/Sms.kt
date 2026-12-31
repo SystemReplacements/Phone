@@ -165,26 +165,34 @@ class QuickReplyService : IntentService("QuickReply") {
 class MmsReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         val pdu = intent.getByteArrayExtra("data") ?: return
-        val url = Mms.contentLocation(pdu) ?: return
-        val dir = File(ctx.cacheDir, "mms").apply { mkdirs() }
-        val file = File(dir, "${System.currentTimeMillis()}.pdu")
-        val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", file)
-        for (p in listOf("com.android.phone", "com.android.mms.service")) ctx.grantUriPermission(p, uri, Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-        val done = PendingIntent.getBroadcast(ctx, file.name.hashCode(), Intent(ctx, MmsDownloadedReceiver::class.java).putExtra("file", file.path),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
+        val from = Mms.sender(pdu)
+        if (from != null && Blocked.isBlocked(ctx, from)) return
         val sub = intent.getIntExtra("subscription", -1)
-        runCatching { Sms.manager(ctx, sub).downloadMultimediaMessage(ctx, url, uri, null, done) }
+        val url = Mms.contentLocation(pdu)
+        // Not lost silently: a notification says so (with Try again when there is a link to try).
+        if (url == null) Mms.failedNotice(ctx, null, from, sub)
+        else if (!Mms.download(ctx, url, from, sub)) Mms.failedNotice(ctx, url, from, sub)
     }
 }
 
+/** The download finished (or failed); also "Try again" on the couldn't-download notification. */
 class MmsDownloadedReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
+        val url = intent.getStringExtra("url")
+        val from = intent.getStringExtra("from")
+        val sub = intent.getIntExtra("sub", -1)
+        if (intent.action == "retry") {
+            if (url == null) return
+            Mms.cancelFailedNotice(ctx, url)
+            if (!Mms.download(ctx, url, from, sub)) Mms.failedNotice(ctx, url, from, sub)
+            return
+        }
         val file = File(intent.getStringExtra("file") ?: return)
+        val ok = resultCode == Activity.RESULT_OK
         val pending = goAsync()
         Thread {
-            runCatching {
-                if (resultCode == Activity.RESULT_OK && file.exists()) Mms.store(ctx, file.readBytes())
-            }
+            val stored = ok && file.exists() && runCatching { Mms.store(ctx, file.readBytes()) }.getOrDefault(false)
+            if (!stored) Mms.failedNotice(ctx, url, from, sub)
             file.delete(); pending.finish()
         }.start()
     }
@@ -196,6 +204,47 @@ object Mms {
         val h = headers(pdu) ?: return null
         return (h.values[0x83] as? ByteArray)?.let(::text)
     }
+
+    /** Who sent it, from the arrival notice (for the couldn't-download notification), or null. */
+    fun sender(pdu: ByteArray): String? = headers(pdu)?.let { h -> runCatching { fromOf(h) }.getOrNull() }
+
+    private fun fromOf(h: Parsed): String? = (h.values[0x89] as? ByteArray)?.let { r ->
+        val i = if ((r[0].toInt() and 0xFF) == 31) 1 + uintvar(r, 1).second else 1
+        if ((r[i].toInt() and 0xFF) == 0x80) address(encodedString(r.copyOfRange(i + 1, r.size))) else null
+    }
+
+    /** Asks the carrier for the message; false when Android refused to start the download. */
+    fun download(ctx: Context, url: String, from: String?, sub: Int): Boolean = runCatching {
+        val dir = File(ctx.cacheDir, "mms").apply { mkdirs() }
+        val file = File(dir, "${System.currentTimeMillis()}.pdu")
+        val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", file)
+        for (p in listOf("com.android.phone", "com.android.mms.service")) ctx.grantUriPermission(p, uri, Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        val done = PendingIntent.getBroadcast(ctx, file.name.hashCode(), Intent(ctx, MmsDownloadedReceiver::class.java).putExtra("file", file.path)
+            .putExtra("url", url).putExtra("from", from).putExtra("sub", sub),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
+        Sms.manager(ctx, sub).downloadMultimediaMessage(ctx, url, uri, null, done)
+    }.isSuccess
+
+    private fun noticeId(url: String?) = 200_000 + ((url ?: "").hashCode() and 0xFFFF)
+
+    /** "Picture message from … couldn't be downloaded", with Try again when there is a link. */
+    fun failedNotice(ctx: Context, url: String?, from: String?, sub: Int) {
+        Notify.channels(ctx)
+        val who = from?.let { displayName(ctx, listOf(it)) } ?: "unknown sender"
+        val b = Notification.Builder(ctx, Notify.MESSAGES)
+            .setSmallIcon(R.drawable.ic_launcher_monochrome)
+            .setContentTitle("Picture message from $who couldn't be downloaded")
+            .setContentText(if (url != null) "Check mobile data, then tap Try again" else "Ask them to send it again")
+            .setCategory(Notification.CATEGORY_MESSAGE).setAutoCancel(true)
+        if (url != null) {
+            val retry = PendingIntent.getBroadcast(ctx, noticeId(url), Intent(ctx, MmsDownloadedReceiver::class.java).setAction("retry")
+                .putExtra("url", url).putExtra("from", from).putExtra("sub", sub), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            b.addAction(Notification.Action.Builder(null, "Try again", retry).build())
+        }
+        runCatching { ctx.getSystemService(NotificationManager::class.java).notify(noticeId(url), b.build()) }
+    }
+
+    fun cancelFailedNotice(ctx: Context, url: String) = ctx.getSystemService(NotificationManager::class.java).cancel(noticeId(url))
 
     private class Parsed(val values: Map<Int, Any>, val tos: List<String>, val bodyStart: Int, val contentType: Any?)
 
@@ -266,15 +315,11 @@ object Mms {
         }
     }
 
-    /** Stores a downloaded message (M-Retrieve.conf) in the phone's message database and notifies. */
-    fun store(ctx: Context, b: ByteArray) {
-        val h = headers(b) ?: return
-        val fromRaw = h.values[0x89] as? ByteArray
-        val from = fromRaw?.let { r ->
-            var i = if ((r[0].toInt() and 0xFF) == 31) 1 + uintvar(r, 1).second else 1
-            if ((r[i].toInt() and 0xFF) == 0x80) address(encodedString(r.copyOfRange(i + 1, r.size))) else null
-        } ?: return
-        if (Blocked.isBlocked(ctx, from)) return
+    /** Stores a downloaded message (M-Retrieve.conf) in the phone's message database and notifies. False: couldn't. */
+    fun store(ctx: Context, b: ByteArray): Boolean {
+        val h = headers(b) ?: return false
+        val from = fromOf(h) ?: return false
+        if (Blocked.isBlocked(ctx, from)) return true
         val dateRaw = h.values[0x85] as? ByteArray
         val date = dateRaw?.let { r -> var x = 0L; for (k in 1..r[0].toInt()) x = (x shl 8) or (r[k].toLong() and 0xFF); x } ?: (System.currentTimeMillis() / 1000)
         val subject = (h.values[0x96] as? ByteArray)?.let(::encodedString)
@@ -286,7 +331,7 @@ object Mms {
             put(Telephony.Mms.MESSAGE_BOX, Telephony.Mms.MESSAGE_BOX_INBOX); put(Telephony.Mms.MESSAGE_TYPE, 132)
             put(Telephony.Mms.CONTENT_TYPE, "application/vnd.wap.multipart.related"); put(Telephony.Mms.MMS_VERSION, 18)
             subject?.let { put(Telephony.Mms.SUBJECT, it); put(Telephony.Mms.SUBJECT_CHARSET, 106) }
-        }) ?: return
+        }) ?: return false
         val id = msg.lastPathSegment
         cr.insert(Uri.parse("content://mms/$id/addr"), ContentValues().apply { put("address", from); put("type", 137); put("charset", 106) })
         // Body: multipart entries.
@@ -308,6 +353,7 @@ object Mms {
             }
         }
         Notify.message(ctx, thread, recipients, texts.ifBlank { if (pictures > 0) "Picture" else subject ?: "Message" })
+        return true
     }
 }
 

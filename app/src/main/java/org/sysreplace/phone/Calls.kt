@@ -73,6 +73,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 import org.sysreplace.common.SRActivity
 import org.sysreplace.common.SRAppTheme
@@ -85,7 +87,9 @@ object Ongoing {
     var audio by mutableStateOf<CallAudioState?>(null)
     var service: CallService? = null
 
-    val current: Call? get() = calls.firstOrNull { it.state != Call.STATE_HOLDING && it.state != Call.STATE_DISCONNECTED } ?: calls.firstOrNull()
+    /** The call shown with its buttons: a ringing one first (a call waiting during a call can be answered), then the active one. */
+    val current: Call? get() = calls.firstOrNull { it.state == Call.STATE_RINGING }
+        ?: calls.firstOrNull { it.state != Call.STATE_HOLDING && it.state != Call.STATE_DISCONNECTED } ?: calls.firstOrNull()
 
     fun number(c: Call): String = c.details?.handle?.schemeSpecificPart ?: ""
 }
@@ -133,8 +137,8 @@ class CallService : InCallService() {
     @SuppressLint("WakelockTimeout")
     private fun updateProximity() {
         val pm = getSystemService(PowerManager::class.java)
-        val c = Ongoing.current
-        val wanted = c != null && c.state in setOf(Call.STATE_ACTIVE, Call.STATE_DIALING, Call.STATE_CONNECTING) &&
+        // Any call at the ear (not only the shown one: a second call may be ringing during it).
+        val wanted = Ongoing.calls.any { it.state in setOf(Call.STATE_ACTIVE, Call.STATE_DIALING, Call.STATE_CONNECTING) } &&
             (Ongoing.audio?.route ?: CallAudioState.ROUTE_EARPIECE) == CallAudioState.ROUTE_EARPIECE
         if (wanted && proximity == null && pm.isWakeLockLevelSupported(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK))
             proximity = pm.newWakeLock(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK, "sr:proximity").apply { acquire() }
@@ -241,7 +245,9 @@ private fun CallScreen(onDone: () -> Unit) {
     var keypad by remember { mutableStateOf(false) }
     var dtmf by remember { mutableStateOf("") }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(500) } }
+    // Ticks only while the screen is showing.
+    val lifecycle = androidx.compose.ui.platform.LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle) { lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { while (true) { now = System.currentTimeMillis(); delay(500) } } }
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
         Column(Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -259,7 +265,15 @@ private fun CallScreen(onDone: () -> Unit) {
                 else -> stateText(call)
             }
             Text(status, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-            if (Ongoing.calls.size > 1) Text("${Ongoing.calls.size - 1} more on hold", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (Ongoing.calls.size > 1) {
+                // A call waiting: the call already going on is the other one (Answer puts it on hold).
+                val others = Ongoing.calls.filter { it !== call }
+                val text = if (call?.state == Call.STATE_RINGING && others.any { it.state == Call.STATE_ACTIVE }) {
+                    val o = others.first { it.state == Call.STATE_ACTIVE }
+                    "On a call with " + (Contacts.nameOf(ctx, Ongoing.number(o)) ?: Ongoing.number(o).ifEmpty { "Unknown" })
+                } else "${others.size} more on hold"
+                Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+            }
             if (dtmf.isNotEmpty()) Text(dtmf, fontSize = 28.sp, modifier = Modifier.padding(top = 12.dp))
             Spacer(Modifier.weight(1f))
             when {
@@ -279,7 +293,8 @@ private fun CallScreen(onDone: () -> Unit) {
                     RoundButton(Icons.Filled.Message, "Message", MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer) {
                         call.reject(false, null)
                         ctx.startActivity(Intent(ctx, MainActivity::class.java).setData(Uri.fromParts("smsto", number, null)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                        onDone()
+                        // Another call going on keeps its screen.
+                        if (Ongoing.calls.none { it !== call && it.state != Call.STATE_DISCONNECTED }) onDone()
                     }
                     RoundButton(Icons.Filled.Call, "Answer", Color(0xFF2E7D32)) { call.answer(VideoProfile.STATE_AUDIO_ONLY) }
                 }
