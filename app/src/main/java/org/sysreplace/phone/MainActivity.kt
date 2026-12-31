@@ -347,10 +347,10 @@ private fun Settings() {
             }
             ActionSetting("Clear call history", null) { confirmClear = true }
         }
-        SettingsSection("Call recording", if (Recordings.enabled()) "On: calls are saved in the Recordings tab" else "Off") {
-            PrefSwitch(Recordings.ON, false, "Record calls", "Adds a Recordings tab. The other person may only be heard clearly on speaker")
+        SettingsSection("Call recording", if (Recordings.enabled()) "On: tap Save recording to keep a call" else "Off") {
+            PrefSwitch(Recordings.ON, false, "Record calls", "Every call is recorded while it lasts. Tap Save recording on the call screen to keep it; " +
+                "otherwise it's deleted right away. The other person may only be heard clearly on speaker")
             if (Recordings.enabled()) {
-                PrefChoice(Recordings.KEEP, "0", "Delete recordings automatically", Recordings.KEEP_CHOICES)
                 val count = remember(tick) { Recordings.count(ctx) }
                 ActionSetting("Delete all recordings", if (count == 0) "No recordings" else "$count saved", enabled = count > 0) { confirmRecordings = true }
             }

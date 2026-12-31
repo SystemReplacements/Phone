@@ -45,6 +45,11 @@ import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Message
+import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.runtime.SideEffect
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
@@ -109,6 +114,9 @@ class CallService : InCallService() {
         call.unregisterCallback(callback)
         Ongoing.calls -= call
         changed(call)
+        // The last call ended while recording and the call screen isn't showing: show it, for Save recording.
+        if (Ongoing.calls.isEmpty() && CallRecorder.active && !CallActivity.visible)
+            runCatching { startActivity(Intent(this, CallActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     }
 
     override fun onCallAudioStateChanged(audioState: CallAudioState) {
@@ -200,8 +208,19 @@ fun placeCall(ctx: Context, number: String, account: PhoneAccountHandle? = null)
 class CallActivity : SRActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { SRAppTheme { CallScreen(onDone = { finishAndRemoveTask() }) } }
+        setContent { SRAppTheme { CallScreen(onDone = { CallRecorder.leave(); finishAndRemoveTask() }) } }
     }
+
+    override fun onStart() { super.onStart(); visible = true }
+
+    override fun onStop() {
+        super.onStop()
+        visible = false
+        // Left after the call without tapping Save: the recording is deleted right away, and the screen goes.
+        if (Ongoing.calls.isEmpty() && !isChangingConfigurations && !isFinishing) { CallRecorder.leave(); finishAndRemoveTask() }
+    }
+
+    companion object { var visible = false }
 }
 
 @Composable
@@ -210,8 +229,15 @@ private fun CallScreen(onDone: () -> Unit) {
     @Suppress("UNUSED_EXPRESSION") Ongoing.tick
     val call = Ongoing.current
     var ended by remember { mutableStateOf(false) }
-    LaunchedEffect(call) { if (call == null) { ended = true; delay(900); onDone() } }
+    // A recording to Save or not, after the call: the screen waits for it (deleted if not saved in time).
+    val waiting = call == null && (CallRecorder.pending != null || CallRecorder.active)
+    LaunchedEffect(call, waiting) {
+        if (call == null) { ended = true; delay(if (waiting) 20_000 else 900); onDone() }
+    }
     BackHandler { if (call == null || call.state != Call.STATE_RINGING) onDone() }
+    // Android forgets the number once the call is gone: keep showing the last one, not "Unknown".
+    var lastNumber by remember { mutableStateOf("") }
+    SideEffect { call?.let { lastNumber = Ongoing.number(it) } }
     var keypad by remember { mutableStateOf(false) }
     var dtmf by remember { mutableStateOf("") }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -219,7 +245,7 @@ private fun CallScreen(onDone: () -> Unit) {
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
         Column(Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            val number = call?.let(Ongoing::number) ?: ""
+            val number = call?.let(Ongoing::number) ?: lastNumber
             val name = remember(number) { Contacts.nameOf(ctx, number) }
             Spacer(Modifier.height(48.dp))
             Avatar(name ?: number, 96.dp)
@@ -237,7 +263,16 @@ private fun CallScreen(onDone: () -> Unit) {
             if (dtmf.isNotEmpty()) Text(dtmf, fontSize = 28.sp, modifier = Modifier.padding(top = 12.dp))
             Spacer(Modifier.weight(1f))
             when {
-                call == null -> {}
+                call == null -> if (waiting) {
+                    Button(onClick = { CallRecorder.save(ctx); if (CallRecorder.pending == null) onDone() }, Modifier.fillMaxWidth().height(56.dp),
+                        enabled = !CallRecorder.keep) {
+                        Icon(Icons.Filled.Mic, null); Spacer(Modifier.width(8.dp))
+                        Text(if (CallRecorder.keep) "Saving…" else "Save recording", fontSize = 18.sp)
+                    }
+                    TextButton(onClick = onDone, Modifier.padding(top = 8.dp)) { Text("Don't save") }
+                    Text("Not saved, the recording is deleted when you leave this screen.", textAlign = TextAlign.Center,
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 call.state == Call.STATE_SELECT_PHONE_ACCOUNT -> SimChooser(call)
                 call.state == Call.STATE_RINGING -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                     RoundButton(Icons.Filled.CallEnd, "Decline", Color(0xFFD32F2F)) { call.reject(false, null) }
@@ -266,6 +301,11 @@ private fun CallScreen(onDone: () -> Unit) {
                         TextButton(onClick = { Ongoing.service?.route(if (audio.route == CallAudioState.ROUTE_BLUETOOTH) CallAudioState.ROUTE_WIRED_OR_EARPIECE else CallAudioState.ROUTE_BLUETOOTH) }) {
                             Text(if (audio.route == CallAudioState.ROUTE_BLUETOOTH) "Using Bluetooth: switch to phone" else "Use Bluetooth")
                         }
+                    // Every call is recorded while recording is on; this keeps this one (the same as Save after the call).
+                    if (CallRecorder.active) OutlinedButton(onClick = { CallRecorder.save(ctx) }, Modifier.padding(top = 8.dp)) {
+                        Icon(if (CallRecorder.keep) Icons.Filled.Check else Icons.Filled.Mic, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp))
+                        Text(if (CallRecorder.keep) "Recording will be saved" else "Save recording")
+                    }
                     Spacer(Modifier.height(24.dp))
                     RoundButton(Icons.Filled.CallEnd, "Hang up", Color(0xFFD32F2F)) { call.disconnect() }
                 }

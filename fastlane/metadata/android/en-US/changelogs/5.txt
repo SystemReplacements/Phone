@@ -1,0 +1,4 @@
+1.0.2 · 31 Dec 2026
+• Fixed: the call screen showed "Unknown" instead of the number when a call ended
+• Call recording: every call is recorded while it lasts; tap Save recording (during or after the call) to keep it, otherwise it's deleted right away
+• Saved recordings go to Recordings/Calls, with a button to open the folder; automatic deleting is gone
