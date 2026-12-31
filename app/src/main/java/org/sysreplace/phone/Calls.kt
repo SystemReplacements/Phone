@@ -71,6 +71,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import org.sysreplace.common.SRActivity
 import org.sysreplace.common.SRAppTheme
+import org.sysreplace.common.SRSettings
 
 /** The calls Android has given us, observable by the call screen. */
 object Ongoing {
@@ -91,7 +92,7 @@ class CallService : InCallService() {
     }
     private var proximity: PowerManager.WakeLock? = null
 
-    override fun onCreate() { super.onCreate(); Ongoing.service = this; Notify.channels(this) }
+    override fun onCreate() { super.onCreate(); SRSettings.init(this); Ongoing.service = this; Notify.channels(this) }
     override fun onDestroy() { Ongoing.service = null; release(); super.onDestroy() }
 
     override fun onCallAdded(call: Call) {
@@ -116,6 +117,7 @@ class CallService : InCallService() {
 
     private fun changed(call: Call) {
         Ongoing.tick++
+        CallRecorder.update(this, Ongoing.calls.toList())
         updateNotification()
         updateProximity()
     }

@@ -26,35 +26,62 @@ import android.app.Notification
 object Sms {
     const val EXTRA_URI = "uri"
 
-    fun manager(ctx: Context, subId: Int = SRSettings.string("ph_sms_sim", "-1").toInt()): SmsManager {
-        val id = if (subId >= 0) subId else SubscriptionManager.getDefaultSmsSubscriptionId()
-        return if (Build.VERSION.SDK_INT >= 31) ctx.getSystemService(SmsManager::class.java).createForSubscriptionId(id)
-        else @Suppress("DEPRECATION") (if (id >= 0) SmsManager.getSmsManagerForSubscriptionId(id) else SmsManager.getDefault())
+    /**
+     * The SIM to send with: the one chosen in settings, else the phone's default for texts. With two SIMs and
+     * "ask every time" there is no default (-1), and sending with -1 fails, so then the first active SIM is used.
+     */
+    fun subscription(ctx: Context): Int {
+        val active = runCatching { ctx.getSystemService(SubscriptionManager::class.java).activeSubscriptionInfoList.orEmpty().map { it.subscriptionId } }
+            .getOrDefault(emptyList())
+        val chosen = SRSettings.string("ph_sms_sim", "-1").toIntOrNull() ?: -1
+        if (chosen >= 0 && (active.isEmpty() || chosen in active)) return chosen
+        val def = SubscriptionManager.getDefaultSmsSubscriptionId()
+        if (def >= 0) return def
+        return active.firstOrNull() ?: -1
     }
+
+    fun manager(ctx: Context, subId: Int = subscription(ctx)): SmsManager =
+        if (Build.VERSION.SDK_INT >= 31) ctx.getSystemService(SmsManager::class.java).let { if (subId >= 0) it.createForSubscriptionId(subId) else it }
+        else @Suppress("DEPRECATION") (if (subId >= 0) SmsManager.getSmsManagerForSubscriptionId(subId) else SmsManager.getDefault())
 
     /** Sends [text] to each address, storing it in the conversation; a failed message can be retried. */
     fun send(ctx: Context, addresses: List<String>, text: String) {
         if (text.isBlank() || addresses.isEmpty()) return
-        val thread = Messages.threadFor(ctx, addresses)
+        val thread = runCatching { Messages.threadFor(ctx, addresses) }.getOrNull()
+        val sub = subscription(ctx)
         for (to in addresses) {
-            val uri = ctx.contentResolver.insert(Telephony.Sms.Outbox.CONTENT_URI, ContentValues().apply {
-                put(Telephony.Sms.ADDRESS, to); put(Telephony.Sms.BODY, text); put(Telephony.Sms.DATE, System.currentTimeMillis())
-                put(Telephony.Sms.READ, 1); put(Telephony.Sms.SEEN, 1); put(Telephony.Sms.THREAD_ID, thread)
-                put(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_OUTBOX)
-            }) ?: continue
-            sendStored(ctx, uri, to, text)
+            val uri = runCatching {
+                ctx.contentResolver.insert(Telephony.Sms.CONTENT_URI, ContentValues().apply {
+                    put(Telephony.Sms.ADDRESS, to); put(Telephony.Sms.BODY, text); put(Telephony.Sms.DATE, System.currentTimeMillis())
+                    put(Telephony.Sms.READ, 1); put(Telephony.Sms.SEEN, 1); put(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_OUTBOX)
+                    if (thread != null) put(Telephony.Sms.THREAD_ID, thread)
+                    if (sub >= 0) put(Telephony.Sms.SUBSCRIPTION_ID, sub)
+                })
+            }.getOrNull()
+            // Not being able to save it in the conversation is no reason not to send it.
+            sendStored(ctx, uri, to, text, sub)
         }
     }
 
-    fun sendStored(ctx: Context, uri: Uri, to: String, text: String) {
-        val sm = manager(ctx)
-        val parts = sm.divideMessage(text)
-        val sent = PendingIntent.getBroadcast(ctx, uri.hashCode(), Intent(ctx, SmsSentReceiver::class.java).setData(uri),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    fun sendStored(ctx: Context, uri: Uri?, to: String, text: String, sub: Int = subscription(ctx)) {
+        val sent = uri?.let {
+            PendingIntent.getBroadcast(ctx, it.hashCode(), Intent(ctx, SmsSentReceiver::class.java).setData(it),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        }
         runCatching {
-            if (parts.size == 1) sm.sendTextMessage(to, null, text, sent, null)
+            val sm = manager(ctx, sub)
+            val parts = sm.divideMessage(text)
+            if (parts.size <= 1) sm.sendTextMessage(to, null, text, sent, null)
             else sm.sendMultipartTextMessage(to, null, parts, ArrayList(parts.map { sent }), null)
-        }.onFailure { setBox(ctx, uri, Telephony.Sms.MESSAGE_TYPE_FAILED) }
+        }.onFailure { e ->
+            uri?.let { setBox(ctx, it, Telephony.Sms.MESSAGE_TYPE_FAILED) }
+            failed(ctx, e.message ?: e.javaClass.simpleName)
+        }
+    }
+
+    /** Says why a text didn't go, so it isn't a silent failure. */
+    fun failed(ctx: Context, why: String) = android.os.Handler(android.os.Looper.getMainLooper()).post {
+        android.widget.Toast.makeText(ctx.applicationContext, "Message not sent: $why", android.widget.Toast.LENGTH_LONG).show()
     }
 
     fun setBox(ctx: Context, uri: Uri, type: Int) = runCatching {
@@ -73,7 +100,14 @@ object Sms {
 class SmsSentReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         val uri = intent.data ?: return
-        Sms.setBox(ctx, uri, if (resultCode == Activity.RESULT_OK) Telephony.Sms.MESSAGE_TYPE_SENT else Telephony.Sms.MESSAGE_TYPE_FAILED)
+        val ok = resultCode == Activity.RESULT_OK
+        Sms.setBox(ctx, uri, if (ok) Telephony.Sms.MESSAGE_TYPE_SENT else Telephony.Sms.MESSAGE_TYPE_FAILED)
+        if (!ok) Sms.failed(ctx, when (resultCode) {
+            android.telephony.SmsManager.RESULT_ERROR_NO_SERVICE -> "no signal"
+            android.telephony.SmsManager.RESULT_ERROR_RADIO_OFF -> "mobile network is off"
+            android.telephony.SmsManager.RESULT_ERROR_NULL_PDU, android.telephony.SmsManager.RESULT_ERROR_GENERIC_FAILURE -> "the network refused it (code $resultCode)"
+            else -> "error $resultCode"
+        })
     }
 }
 

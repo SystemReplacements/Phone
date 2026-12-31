@@ -92,11 +92,13 @@ object Contacts {
     /** The contact name for a phone number, or null. Cached; [forget] after contacts change. */
     fun nameOf(ctx: Context, number: String): String? {
         if (number.isBlank()) return null
+        fun lookup(n: String) = runCatching {
+            ctx.contentResolver.query(Uri.withAppendedPath(ContactsContract.PhoneLookup.CONTENT_FILTER_URI, Uri.encode(n)),
+                arrayOf(ContactsContract.PhoneLookup.DISPLAY_NAME), null, null, null).rows { it.str(ContactsContract.PhoneLookup.DISPLAY_NAME) }.firstOrNull()
+        }.getOrNull()
         return names.getOrPut(number) {
-            runCatching {
-                ctx.contentResolver.query(Uri.withAppendedPath(ContactsContract.PhoneLookup.CONTENT_FILTER_URI, Uri.encode(number)),
-                    arrayOf(ContactsContract.PhoneLookup.DISPLAY_NAME), null, null, null).rows { it.str(ContactsContract.PhoneLookup.DISPLAY_NAME) }.firstOrNull()
-            }.getOrNull()
+            // Some networks drop the "+" of international numbers (4477… for +4477…): try it with the "+" too.
+            lookup(number) ?: if (!number.startsWith("+") && number.count { it.isDigit() } >= 11) lookup("+$number") else null
         }
     }
 

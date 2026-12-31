@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Search
@@ -209,13 +210,15 @@ private fun Welcome(onAllow: () -> Unit) {
     }
 }
 
-private val TABS = listOf("Calls", "Contacts", "Messages")
+private val TABS = listOf("Calls", "Contacts", "Messages", "Recordings")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Home(version: Int) {
     val ctx = LocalContext.current
     if (Nav.tab < 0) Nav.tab = SRSettings.string("ph_tab", "0").toInt()
+    val recording = Recordings.enabled()
+    if (Nav.tab == 3 && !recording) Nav.tab = 0 // the Recordings tab only exists while call recording is on
     val tab = Nav.tab
     LaunchedEffect(tab) { SRSettings.set("ph_tab", "$tab"); if (tab == 0) Calls.markSeen(ctx) }
     var searching by remember { mutableStateOf(false) }
@@ -239,10 +242,11 @@ private fun Home(version: Int) {
                 NavigationBarItem(tab == 2, { Nav.tab = 2; searching = false; query = "" }, {
                     BadgedBox(badge = { if (unread > 0) Badge { Text("$unread") } }) { Icon(Icons.AutoMirrored.Filled.Message, null) }
                 }, label = { Text("Messages") })
+                if (recording) NavigationBarItem(tab == 3, { Nav.tab = 3; searching = false; query = "" }, { Icon(Icons.Filled.Mic, null) }, label = { Text("Recordings") })
             }
         },
         floatingActionButton = {
-            FloatingActionButton(onClick = {
+            if (tab != 3) FloatingActionButton(onClick = {
                 when (tab) { 0 -> Nav.go(Screen.Dial("")); 1 -> Nav.go(Screen.ContactEdit(null)); else -> Nav.go(Screen.Compose()) }
             }) { Icon(when (tab) { 0 -> Icons.Filled.Dialpad; 1 -> Icons.Filled.Add; else -> Icons.Filled.Edit }, when (tab) { 0 -> "Keypad"; 1 -> "New contact"; else -> "New message" }) }
         },
@@ -253,6 +257,7 @@ private fun Home(version: Int) {
                 0 -> CallLogList(version, onContact = { Nav.go(Screen.ContactView(it)) }, onMessage = { openChat(ctx, listOf(it)) },
                     onAddContact = { Nav.go(Screen.ContactEdit(null, it)) })
                 1 -> ContactList(version, query) { Nav.go(Screen.ContactView(it)) }
+                3 -> RecordingList(version, query)
                 else -> ConversationList(version, query) { Nav.go(Screen.Chat(it.id, it.addresses)) }
             }
         }
@@ -311,6 +316,7 @@ private fun Settings() {
     var tick by remember { mutableIntStateOf(0) }
     val launcher = rememberRoleLauncher { tick++ }
     var confirmClear by remember { mutableStateOf(false) }
+    var confirmRecordings by remember { mutableStateOf(false) }
     SettingsScreen("Phone", CHANGELOG, onBack = { Nav.back() }, dataSummary = "Resets Phone's settings. Your contacts, calls and texts are kept") {
         SettingsSection("Default apps", "Calls, texts, caller ID & spam") {
             val dialer = remember(tick) { isDefaultDialer(ctx) }
@@ -341,7 +347,23 @@ private fun Settings() {
             }
             ActionSetting("Clear call history", null) { confirmClear = true }
         }
+        SettingsSection("Call recording", if (Recordings.enabled()) "On: calls are saved in the Recordings tab" else "Off") {
+            PrefSwitch(Recordings.ON, false, "Record calls", "Adds a Recordings tab. The other person may only be heard clearly on speaker")
+            if (Recordings.enabled()) {
+                PrefChoice(Recordings.KEEP, "0", "Delete recordings automatically", Recordings.KEEP_CHOICES)
+                val count = remember(tick) { Recordings.count(ctx) }
+                ActionSetting("Delete all recordings", if (count == 0) "No recordings" else "$count saved", enabled = count > 0) { confirmRecordings = true }
+            }
+        }
     }
+    // Recording needs the microphone: ask when it's switched on, and switch it back off if refused.
+    val on = Recordings.enabled()
+    val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (!ok) SRSettings.set(Recordings.ON, false) }
+    LaunchedEffect(on) { if (on && !Recordings.canRecord(ctx)) askMic.launch(Manifest.permission.RECORD_AUDIO) }
+    if (confirmRecordings) AlertDialog(onDismissRequest = { confirmRecordings = false }, title = { Text("Delete all recordings?") },
+        text = { Text("Every recorded call is deleted. This can't be undone.") },
+        confirmButton = { TextButton(onClick = { Recordings.deleteAll(ctx); confirmRecordings = false; tick++ }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onClick = { confirmRecordings = false }) { Text("Cancel") } })
     if (confirmClear) AlertDialog(onDismissRequest = { confirmClear = false }, title = { Text("Clear call history?") },
         text = { Text("Every call is removed from the history. This can't be undone.") },
         confirmButton = { TextButton(onClick = { Calls.clear(ctx); confirmClear = false }) { Text("Clear") } },
