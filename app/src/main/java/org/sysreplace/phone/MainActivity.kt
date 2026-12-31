@@ -81,6 +81,7 @@ import org.sysreplace.common.PrefChoice
 import org.sysreplace.common.Release
 import org.sysreplace.common.SRActivity
 import org.sysreplace.common.SRAppTheme
+import org.sysreplace.common.PrefSwitch
 import org.sysreplace.common.SRSettings
 import org.sysreplace.common.SettingsScreen
 import org.sysreplace.common.SettingsSection
@@ -149,7 +150,7 @@ class MainActivity : SRActivity() {
         when {
             i.hasExtra("thread") -> {
                 val t = i.getLongExtra("thread", -1)
-                val c = Messages.conversations(this).find { it.id == t }
+                val c = Messages.conversations(this, only = t).firstOrNull()
                 if (c != null) { Nav.tab = 2; Nav.reset(Screen.Chat(t, c.addresses)) }
             }
             data?.scheme == "tel" -> { Nav.tab = 0; Nav.reset(Screen.Dial(data.schemeSpecificPart ?: "")) }
@@ -310,20 +311,34 @@ private fun Settings() {
     var tick by remember { mutableIntStateOf(0) }
     val launcher = rememberRoleLauncher { tick++ }
     var confirmClear by remember { mutableStateOf(false) }
-    SettingsScreen("Phone", CHANGELOG, onBack = { Nav.back() }) {
-        SettingsSection("Default apps") {
+    SettingsScreen("Phone", CHANGELOG, onBack = { Nav.back() }, dataSummary = "Resets Phone's settings. Your contacts, calls and texts are kept") {
+        SettingsSection("Default apps", "Calls, texts, caller ID & spam") {
             val dialer = remember(tick) { isDefaultDialer(ctx) }
             val sms = remember(tick) { Sms.isDefault(ctx) }
             ActionSetting("Phone app", if (dialer) "Phone handles your calls" else "Off: tap to use Phone for calls", enabled = !dialer) { launcher.launch(roleIntent(ctx, false)) }
             ActionSetting("SMS app", if (sms) "Phone handles your texts" else "Off: tap to use Phone for texts", enabled = !sms) { launcher.launch(roleIntent(ctx, true)) }
+            if (Build.VERSION.SDK_INT >= 29) {
+                val roles = ctx.getSystemService(RoleManager::class.java)
+                val screening = remember(tick) { roles.isRoleHeld(RoleManager.ROLE_CALL_SCREENING) }
+                if (roles.isRoleAvailable(RoleManager.ROLE_CALL_SCREENING))
+                    ActionSetting("Caller ID & spam app", if (screening) "Phone checks incoming calls" else "Off: tap to use Phone", enabled = !screening) {
+                        launcher.launch(roles.createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING))
+                    }
+            }
         }
         val sims = remember { runCatching { ctx.getSystemService(SubscriptionManager::class.java).activeSubscriptionInfoList.orEmpty() }.getOrDefault(emptyList()) }
-        if (sims.size > 1) SettingsSection("SIM cards") {
+        if (sims.size > 1) SettingsSection("SIM cards", "Which SIM sends texts") {
             PrefChoice("ph_sms_sim", "-1", "Send texts with",
                 listOf("-1" to "Phone's default") + sims.map { "${it.subscriptionId}" to "${it.displayName} (SIM ${it.simSlotIndex + 1})" })
         }
-        SettingsSection("Calls") {
+        SettingsSection("Calls", "Blocking and call history") {
             if (Blocked.can(ctx)) ActionSetting("Blocked numbers", "Calls and texts from them don't reach you") { Nav.go(Screen.BlockedList) }
+            if (Build.VERSION.SDK_INT >= 29) {
+                val screening = remember(tick) { ctx.getSystemService(RoleManager::class.java).isRoleHeld(RoleManager.ROLE_CALL_SCREENING) || isDefaultDialer(ctx) }
+                val note = if (screening) null else "Needs Phone as the caller ID & spam app"
+                PrefSwitch("ph_block_unknown", false, "Block numbers not in contacts", note ?: "They still show in the call history")
+                PrefSwitch("ph_block_hidden", false, "Block hidden numbers", note ?: "Calls with no caller number")
+            }
             ActionSetting("Clear call history", null) { confirmClear = true }
         }
     }

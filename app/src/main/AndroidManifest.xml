@@ -94,6 +94,13 @@
         </provider>
         <receiver android:name=".SmsActionReceiver" android:exported="false" />
         <receiver android:name=".SmsSentReceiver" android:exported="false" />
+        <!-- "Caller ID & spam" app. -->
+        <service android:name=".ScreeningService" android:exported="true"
+            android:permission="android.permission.BIND_SCREENING_SERVICE">
+            <intent-filter>
+                <action android:name="android.telecom.CallScreeningService" />
+            </intent-filter>
+        </service>
         <service android:name=".QuickReplyService" android:exported="true"
             android:permission="android.permission.SEND_RESPOND_VIA_MESSAGE">
             <intent-filter>

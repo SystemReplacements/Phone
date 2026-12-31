@@ -181,8 +181,8 @@ private fun Bubble(m: Message, group: Boolean, modifier: Modifier) {
             style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, modifier = Modifier.padding(start = 12.dp, bottom = 2.dp))
         Column(modifier.widthIn(max = 300.dp).clip(RoundedCornerShape(20.dp)).background(if (mine) cs.primary else cs.surfaceVariant).padding(horizontal = 14.dp, vertical = 9.dp)) {
             m.images.forEach { uri ->
-                val bmp by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, uri) {
-                    value = withContext(Dispatchers.IO) { runCatching { ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it)?.asImageBitmap() } }.getOrNull() }
+                val bmp by produceState(mmsImages.get(uri), uri) {
+                    if (value == null) value = withContext(Dispatchers.IO) { loadPicture(ctx, uri)?.also { mmsImages.put(uri, it) } }
                 }
                 bmp?.let { Image(it, "Picture", Modifier.fillMaxWidth().padding(bottom = 6.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.FillWidth) }
             }
@@ -237,3 +237,18 @@ fun NewMessage(version: Int, onBack: () -> Unit, onStart: (List<String>) -> Unit
         }
     }
 }
+
+/** Pictures in messages, decoded once and kept while there's room (about 24 MB). */
+private val mmsImages = object : android.util.LruCache<android.net.Uri, androidx.compose.ui.graphics.ImageBitmap>(24 * 1024 * 1024) {
+    override fun sizeOf(key: android.net.Uri, value: androidx.compose.ui.graphics.ImageBitmap) = value.width * value.height * 4
+}
+
+/** Decodes a message picture no bigger than needed for a bubble (camera photos are 12+ megapixels). */
+private fun loadPicture(ctx: android.content.Context, uri: android.net.Uri, maxPx: Int = 1080) = runCatching {
+    val cr = ctx.contentResolver
+    val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    cr.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, o) }
+    var sample = 1
+    while (o.outWidth / (sample * 2) >= maxPx || o.outHeight / (sample * 2) >= maxPx) sample *= 2
+    cr.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })?.asImageBitmap() }
+}.getOrNull()

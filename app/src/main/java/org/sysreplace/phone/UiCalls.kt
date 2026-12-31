@@ -67,7 +67,7 @@ import java.util.Locale
 
 // --------------------------------------------------------------------------------------------- shared
 
-private val photos = HashMap<String, ImageBitmap?>()
+private val photos: MutableMap<String, ImageBitmap?> = java.util.Collections.synchronizedMap(HashMap())
 
 @Composable
 fun Avatar(name: String, size: Dp = 44.dp, photo: String? = null) {
@@ -108,7 +108,10 @@ fun Empty(text: String) {
 @Composable
 fun CallLogList(version: Int, onContact: (Long) -> Unit, onMessage: (String) -> Unit, onAddContact: (String) -> Unit) {
     val ctx = LocalContext.current
-    val calls by produceState<List<CallEntry>?>(null, version) { value = withContext(Dispatchers.IO) { Calls.recent(ctx) } }
+    // Names of numbers the call log has none for are looked up here too, not row by row on the main thread.
+    val calls by produceState<List<CallEntry>?>(null, version) {
+        value = withContext(Dispatchers.IO) { Calls.recent(ctx).also { l -> l.take(80).forEach { if (it.name == null) Contacts.nameOf(ctx, it.number) } } }
+    }
     val list = calls ?: return
     if (list.isEmpty()) return Empty("No calls yet")
     var menu by remember { mutableStateOf<CallEntry?>(null) }

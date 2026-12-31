@@ -86,7 +86,8 @@ object Contacts {
         ContactDetail(c, emails.distinct(), raw)
     }.getOrNull()
 
-    private val names = HashMap<String, String?>()
+    // Filled from the main thread and from background loads, so synchronized.
+    private val names: MutableMap<String, String?> = java.util.Collections.synchronizedMap(HashMap())
 
     /** The contact name for a phone number, or null. Cached; [forget] after contacts change. */
     fun nameOf(ctx: Context, number: String): String? {
@@ -202,10 +203,12 @@ object Messages {
     private val CONVERSATIONS: Uri = Uri.parse("content://mms-sms/conversations?simple=true")
     private val CANONICAL: Uri = Uri.parse("content://mms-sms/canonical-addresses")
 
-    fun conversations(ctx: Context): List<Conversation> = runCatching {
+    /** Every conversation, or only the one with id [only]. */
+    fun conversations(ctx: Context, only: Long? = null): List<Conversation> = runCatching {
         val cr = ctx.contentResolver
         val addresses = cr.query(CANONICAL, arrayOf("_id", "address"), null, null, null).rows { it.long("_id") to (it.str("address") ?: "") }.toMap()
-        cr.query(CONVERSATIONS, arrayOf("_id", "recipient_ids", "snippet", "date", "read", "message_count"), null, null, "date DESC").rows { c ->
+        cr.query(CONVERSATIONS, arrayOf("_id", "recipient_ids", "snippet", "date", "read", "message_count"),
+            only?.let { "_id=?" }, only?.let { arrayOf("$it") }, "date DESC").rows { c ->
             Conversation(c.long("_id"), (c.str("recipient_ids") ?: "").split(' ').mapNotNull { it.toLongOrNull()?.let(addresses::get) },
                 c.str("snippet") ?: "", c.long("date"), c.int("read") == 0) to c.int("message_count")
         }.filter { it.second > 0 && it.first.addresses.isNotEmpty() }.map { it.first }
