@@ -1,0 +1,5 @@
+1.0.1 · 31 Dec 2026
+• Call recording (off by default, Settings › Call recording): a Recordings tab to play and delete them, with automatic deletion after a time you choose
+• Fixed texts not sending on some dual-SIM phones; when a text fails, it now says why
+• Contact names now show for numbers saved with a country code
+• Changelog in Settings › About
