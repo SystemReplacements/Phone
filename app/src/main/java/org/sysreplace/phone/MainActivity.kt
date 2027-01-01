@@ -49,6 +49,8 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -226,6 +228,9 @@ private fun Home(version: Int) {
     var searching by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     val unread by produceState(0, version) { value = withContext(Dispatchers.IO) { Messages.unreadCount(ctx) } }
+    // Checked again whenever the app comes back, so putting a SIM in turns everything back on.
+    var sim by remember { mutableStateOf(hasSim(ctx)) }
+    LifecycleResumeEffect(Unit) { sim = hasSim(ctx); onPauseOrDispose {} }
     Scaffold(
         topBar = {
             if (searching) TopAppBar(title = {
@@ -248,13 +253,16 @@ private fun Home(version: Int) {
             }
         },
         floatingActionButton = {
+            // Without a SIM card the button is greyed out: there's nothing to call or text with.
             if (tab != 3) FloatingActionButton(onClick = {
-                when (tab) { 0 -> Nav.go(Screen.Dial("")); 1 -> Nav.go(Screen.ContactEdit(null)); else -> Nav.go(Screen.Compose()) }
-            }) { Icon(when (tab) { 0 -> Icons.Filled.Dialpad; 1 -> Icons.Filled.Add; else -> Icons.Filled.Edit }, when (tab) { 0 -> "Keypad"; 1 -> "New contact"; else -> "New message" }) }
+                if (sim) when (tab) { 0 -> Nav.go(Screen.Dial("")); 1 -> Nav.go(Screen.ContactEdit(null)); else -> Nav.go(Screen.Compose()) }
+            }, containerColor = if (sim) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest,
+                contentColor = if (sim) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+                elevation = if (sim) FloatingActionButtonDefaults.elevation() else FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp)) { Icon(when (tab) { 0 -> Icons.Filled.Dialpad; 1 -> Icons.Filled.Add; else -> Icons.Filled.Edit }, when (tab) { 0 -> "Keypad"; 1 -> "New contact"; else -> "New message" }) }
         },
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
-            DefaultAppCard(version)
+            if (sim) DefaultAppCard(version) else NoSimCard()
             when (tab) {
                 0 -> CallLogList(version, onContact = { Nav.go(Screen.ContactView(it)) }, onMessage = { openChat(ctx, listOf(it)) },
                     onAddContact = { Nav.go(Screen.ContactEdit(null, it)) })
@@ -266,6 +274,13 @@ private fun Home(version: Int) {
     }
 }
 
+/** Whether any SIM slot has a working SIM card. */
+fun hasSim(ctx: android.content.Context): Boolean = runCatching {
+    val tm = ctx.getSystemService(android.telephony.TelephonyManager::class.java)
+    @Suppress("DEPRECATION") val slots = tm.phoneCount.coerceAtLeast(1)
+    (0 until slots).any { tm.getSimState(it) == android.telephony.TelephonyManager.SIM_STATE_READY }
+}.getOrDefault(true)
+
 fun isDefaultDialer(ctx: android.content.Context) = ctx.getSystemService(TelecomManager::class.java).defaultDialerPackage == ctx.packageName
 
 @Composable
@@ -275,6 +290,18 @@ fun roleIntent(ctx: android.content.Context, sms: Boolean): Intent =
     if (Build.VERSION.SDK_INT >= 29) ctx.getSystemService(RoleManager::class.java).createRequestRoleIntent(if (sms) RoleManager.ROLE_SMS else RoleManager.ROLE_DIALER)
     else if (sms) Intent(Telephony.Sms.Intents.ACTION_CHANGE_DEFAULT).putExtra(Telephony.Sms.Intents.EXTRA_PACKAGE_NAME, ctx.packageName)
     else Intent(TelecomManager.ACTION_CHANGE_DEFAULT_DIALER).putExtra(TelecomManager.EXTRA_CHANGE_DEFAULT_DIALER_PACKAGE_NAME, ctx.packageName)
+
+/** In place of the default-app request when there's no SIM card: nothing to call or text with yet. */
+@Composable
+private fun NoSimCard() {
+    Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest)) {
+        Column(Modifier.padding(16.dp)) {
+            Text("You don't have a SIM card yet", style = MaterialTheme.typography.titleMedium)
+            Text("Calls, new contacts and messages work once a SIM card is in.", style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
 
 /** Until Phone is the default phone and SMS app it can't handle calls or receive texts: offer it. */
 @Composable

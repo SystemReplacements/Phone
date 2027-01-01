@@ -1,0 +1,3 @@
+1.0.4 · 1 Jan 2027
+Without a SIM card: a "You don't have a SIM card yet" note instead of the default-app request, and the button at the bottom right is greyed out on every tab.
+Settings: About and Help & info are now one section, Help and info. The Donate link is gone.
