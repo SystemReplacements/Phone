@@ -222,7 +222,9 @@ private fun Home(version: Int) {
     val ctx = LocalContext.current
     if (Nav.tab < 0) Nav.tab = SRSettings.string("ph_tab", "0").toInt()
     val recording = Recordings.enabled()
-    if (Nav.tab == 3 && !recording) Nav.tab = 0 // the Recordings tab only exists while call recording is on
+    // Calls are always recorded: that needs the microphone, asked for once when Phone opens.
+    val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    LaunchedEffect(Unit) { if (!Recordings.canRecord(ctx)) askMic.launch(Manifest.permission.RECORD_AUDIO) }
     val tab = Nav.tab
     LaunchedEffect(tab) { SRSettings.set("ph_tab", "$tab"); if (tab == 0) Calls.markSeen(ctx) }
     var searching by remember { mutableStateOf(false) }
@@ -345,8 +347,6 @@ private fun Settings() {
     var tick by remember { mutableIntStateOf(0) }
     val launcher = rememberRoleLauncher { tick++ }
     var confirmClear by remember { mutableStateOf(false) }
-    var confirmRecordings by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
     SettingsScreen("Phone", CHANGELOG, onBack = { Nav.back() }, dataSummary = "Resets Phone's settings. Your contacts, calls and texts are kept") {
         SettingsSection("Default apps", "Calls, texts, caller ID & spam") {
             val dialer = remember(tick) { isDefaultDialer(ctx) }
@@ -377,28 +377,7 @@ private fun Settings() {
             }
             ActionSetting("Clear call history", null) { confirmClear = true }
         }
-        SettingsSection("Call recording", if (Recordings.enabled()) "On: tap Save recording to keep a call" else "Off") {
-            PrefSwitch(Recordings.ON, false, "Record calls", "Every call is recorded while it lasts. Tap Save recording on the call screen to keep it; " +
-                "otherwise it's deleted right away. The other person may only be heard clearly on speaker")
-            if (Recordings.enabled()) {
-                // Listing reads shared storage (and moves old files): off the main thread.
-                val count by produceState<Int?>(null, tick) { value = withContext(Dispatchers.IO) { Recordings.count(ctx) } }
-                val n = count
-                ActionSetting("Delete all recordings", when (n) { null -> "…"; 0 -> "No recordings"; else -> "$n saved" }, enabled = (n ?: 0) > 0) { confirmRecordings = true }
-            }
-        }
     }
-    // Recording needs the microphone: ask when it's switched on, and switch it back off if refused.
-    val on = Recordings.enabled()
-    val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (!ok) SRSettings.set(Recordings.ON, false) }
-    LaunchedEffect(on) { if (on && !Recordings.canRecord(ctx)) askMic.launch(Manifest.permission.RECORD_AUDIO) }
-    if (confirmRecordings) AlertDialog(onDismissRequest = { confirmRecordings = false }, title = { Text("Delete all recordings?") },
-        text = { Text("Every recorded call is deleted. This can't be undone.") },
-        confirmButton = { TextButton(onClick = {
-            confirmRecordings = false
-            scope.launch { withContext(Dispatchers.IO) { Recordings.deleteAll(ctx) }; tick++ }
-        }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
-        dismissButton = { TextButton(onClick = { confirmRecordings = false }) { Text("Cancel") } })
     if (confirmClear) AlertDialog(onDismissRequest = { confirmClear = false }, title = { Text("Clear call history?") },
         text = { Text("Every call is removed from the history. This can't be undone.") },
         confirmButton = { TextButton(onClick = { Calls.clear(ctx); confirmClear = false }) { Text("Clear") } },

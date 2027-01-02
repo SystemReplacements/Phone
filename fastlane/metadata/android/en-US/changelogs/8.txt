@@ -1,0 +1,3 @@
+1.0.5 · 2 Jan 2027
+English only: the Polish texts and the App language setting are gone.
+Calls are always recorded now (the setting is gone); tap Save recording on the call screen to keep one.

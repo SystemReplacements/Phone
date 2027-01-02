@@ -83,8 +83,6 @@ data class Recording(val uri: Uri, val start: Long, val length: Long, val incomi
 data class Pending(val file: File, val start: Long, val length: Long, val incoming: Boolean, val number: String)
 
 object Recordings {
-    const val ON = "ph_record_calls"
-
     /** Where saved recordings go: a folder a file manager can open ("Recordings" only takes audio from Android 12). */
     val DIR: String = if (Build.VERSION.SDK_INT >= 31) "Recordings/Calls" else "Music/Call recordings"
     val shared get() = Build.VERSION.SDK_INT >= 29
@@ -92,7 +90,8 @@ object Recordings {
     /** Recordings in progress and waiting for Save; also the saved ones before Android 10 (and from older versions). */
     fun dir(ctx: Context) = File(ctx.filesDir, "recordings").apply { mkdirs() }
 
-    fun enabled() = SRSettings.bool(ON, false)
+    /** Call recording is always on (it needs the microphone permission, asked for when Phone opens). */
+    fun enabled() = true
 
     fun canRecord(ctx: Context) = ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
